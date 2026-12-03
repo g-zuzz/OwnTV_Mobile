@@ -8,6 +8,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Column
@@ -81,8 +82,14 @@ private fun CameraPreview(onScanned: (String, Int) -> Unit) {
     val executor = remember { Executors.newSingleThreadExecutor() }
     // One result is all we want. Without this the reader keeps firing while the sheet closes.
     val handled = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val binding = remember { CameraBinding() }
 
-    DisposableEffect(Unit) { onDispose { executor.shutdown() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            binding.release()
+            executor.shutdown()
+        }
+    }
 
     AndroidView(
         modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(vertical = MobileDimens.GapSmall),
@@ -90,6 +97,8 @@ private fun CameraPreview(onScanned: (String, Int) -> Unit) {
             val view = PreviewView(ctx)
             val providerFuture = ProcessCameraProvider.getInstance(ctx)
             providerFuture.addListener({
+                // Closed before the camera was ready: nothing to bind any more.
+                if (binding.released) return@addListener
                 val provider = providerFuture.get()
                 val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
                 val analysis = ImageAnalysis.Builder()
@@ -105,11 +114,37 @@ private fun CameraPreview(onScanned: (String, Int) -> Unit) {
                 runCatching {
                     provider.unbindAll()
                     provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                    binding.bound(provider, preview, analysis)
                 }
             }, ContextCompat.getMainExecutor(ctx))
             view
         },
     )
+}
+
+/**
+ * What the preview bound, so closing the sheet can let the camera go. The binding is to the screen's
+ * lifecycle, which outlives the sheet: left bound, the camera kept streaming after a scan or a dismiss and
+ * opened again each time the app came back. Main thread only.
+ */
+private class CameraBinding {
+    var released = false
+        private set
+    private var provider: ProcessCameraProvider? = null
+    private var useCases: List<UseCase> = emptyList()
+
+    fun bound(provider: ProcessCameraProvider, vararg useCases: UseCase) {
+        this.provider = provider
+        this.useCases = useCases.toList()
+    }
+
+    fun release() {
+        released = true
+        useCases.filterIsInstance<ImageAnalysis>().forEach { it.clearAnalyzer() }
+        runCatching { provider?.unbind(*useCases.toTypedArray()) }
+        provider = null
+        useCases = emptyList()
+    }
 }
 
 /**
