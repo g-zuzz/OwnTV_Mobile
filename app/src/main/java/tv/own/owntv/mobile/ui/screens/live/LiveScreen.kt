@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -193,11 +194,13 @@ fun LiveScreen(
     ProvidePageCrumb { owner -> PageCrumb(categoryLabel, countText, owner = owner) { categoryPicker = true } }
 
     // The guide is read for what is actually on screen. Watching the visible range rather than each
-    // row means one batched query per scroll settle instead of one per row appearing.
+    // row means one batched query per scroll settle instead of one per row appearing: while the list
+    // moves, each new range waits a moment and the next one cancels it.
     LaunchedEffect(listState, channels) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { it.index } }
             .distinctUntilChanged()
-            .collect { indices ->
+            .collectLatest { indices ->
+                if (listState.isScrollInProgress) delay(NOW_PLAYING_SETTLE_MS)
                 vm.loadNowPlaying(indices.mapNotNull { channels.peek(it) })
             }
     }
@@ -571,6 +574,9 @@ private val PREVIEW_TOP = 20.dp
 
 /** How long the start-up channel's row is waited for before the list is left where it is. */
 internal const val STARTUP_ROW_WAIT_MS = 3_000L
+
+/** How long the visible rows must stay put, while the list scrolls, before their guide is read. */
+private const val NOW_PLAYING_SETTLE_MS = 150L
 
 /** How long Live TV keeps loading pages to bring an opening channel's row into view. */
 private const val OPENING_ROW_WAIT_MS = 5_000L

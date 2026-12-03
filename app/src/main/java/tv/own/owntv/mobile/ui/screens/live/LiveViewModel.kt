@@ -401,6 +401,14 @@ class LiveViewModel(
     /** What is on now for the rows on screen, with its start and stop, keyed by channel id. */
     val nowPlaying: StateFlow<Map<Long, XtEpgEntry>> = _nowPlaying
 
+    /**
+     * When each channel without an answer in [nowPlaying] was last asked about, so a channel with no
+     * programme on is not re-read on every scroll. Capped like [nowPlaying]; main thread only.
+     */
+    private val nowPlayingAsked = object : LinkedHashMap<Long, Long>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Long>?) = size > MAX_NOW_PLAYING
+    }
+
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing
 
@@ -611,11 +619,19 @@ class LiveViewModel(
      */
     fun loadNowPlaying(visible: List<ChannelEntity>) {
         // An entry whose programme has ended is as good as missing: the next one is read in its place.
+        // A channel already asked about that had nothing on (or whose answer is still on its way) is
+        // not asked again until the recheck, or every scroll would re-read the channels with no guide.
         val now = System.currentTimeMillis()
-        val missing = visible.filter { ch -> _nowPlaying.value[ch.id]?.let { it.stopMs <= now } ?: true }
+        val missing = visible.filter { ch ->
+            _nowPlaying.value[ch.id]?.let { it.stopMs <= now } != false &&
+                nowPlayingAsked[ch.id]?.let { now - it >= NOW_PLAYING_RECHECK_MS } != false
+        }
         if (missing.isEmpty()) return
+        missing.forEach { nowPlayingAsked[it.id] = now }
         viewModelScope.launch {
             val found = epgReader.nowProgrammesFor(missing, custom.value, epgOffset.value)
+            // An answer is kept in nowPlaying; only the channels with none stay marked as asked.
+            found.keys.forEach { nowPlayingAsked.remove(it) }
             if (found.isEmpty()) return@launch
             // Capped like the guide's rowCache: scrolled-past channels are forgotten, and a
             // revisit simply re-reads them through the `missing` check above.
@@ -668,6 +684,7 @@ class LiveViewModel(
             }
             epgReader.invalidate(channel.id)
             _nowPlaying.value = _nowPlaying.value - channel.id
+            nowPlayingAsked.remove(channel.id)
         }
     }
 
@@ -682,6 +699,7 @@ class LiveViewModel(
             customize.setEpgShift(pid, MediaType.LIVE, CustomizeKeys.channel(channel), minutes)
             epgReader.invalidate(channel.id)
             _nowPlaying.value = _nowPlaying.value - channel.id
+            nowPlayingAsked.remove(channel.id)
         }
     }
 
@@ -814,6 +832,9 @@ class LiveViewModel(
         const val SEARCH_DEBOUNCE_MS = 250L
         // "What's on now", one short string per answered channel. Capped — see loadNowPlaying.
         const val MAX_NOW_PLAYING = 500
+        // A channel that had no programme on is asked again after this long: a little under the
+        // screen's 30 s clock tick, so each tick re-reads it.
+        const val NOW_PLAYING_RECHECK_MS = 25_000L
         // How long a start-up selection waits for the category list on a cold start.
         const val CATEGORIES_WAIT_MS = 2_000L
     }
