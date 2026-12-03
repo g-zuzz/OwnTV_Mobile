@@ -367,7 +367,10 @@ fun LiveScreen(
                     SelectAChannel()
                 } else {
                     // The video at 16:9 across the pane (210 dp sideways, 345 on a tablet), the programme
-                    // under it; a short screen scrolls the pane rather than cutting the programme off.
+                    // under it; a short screen scrolls the pane rather than cutting the programme off. Only
+                    // then: a scroll with nowhere to go still takes a tap on the video that drifts past
+                    // touch slop, so the video would not open full screen.
+                    val paneScroll = rememberScrollState()
                     LivePreview(
                         tuner = tuner,
                         channel = current,
@@ -376,7 +379,7 @@ fun LiveScreen(
                         onFullscreen = openFullscreen,
                         wide = true,
                         tablet = windowHeightDp() >= 600,
-                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(top = TOOLS_TOP),
+                        modifier = Modifier.verticalScroll(paneScroll, enabled = paneScroll.maxValue > 0).padding(top = TOOLS_TOP),
                     )
                 }
             },
