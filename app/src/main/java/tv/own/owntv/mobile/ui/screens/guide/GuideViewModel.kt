@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -364,9 +365,24 @@ class GuideViewModel(
         val query: String,
         val sort: SettingsRepository.GuideSort = SettingsRepository.GuideSort.LIVE_TV,
         val favorites: Set<Long> = emptySet(),
-        /** Null while every channel is shown (Channels without guide on, or not read yet). */
+        /** Null while every channel is shown (Channels without guide on, or Live TV's list). */
         val haves: GuideHaves? = null,
+        /** The folders with a manual order: the paging source reads them, so a change rebuilds the list. */
+        val ordered: Set<String> = emptySet(),
     )
+
+    /**
+     * The Channels without guide filter: null shows every channel. While channels without a guide are
+     * to be hidden but which ones is not read yet, nothing is emitted, so the first list drawn is the
+     * filtered one rather than every channel with some then dropping out.
+     */
+    private val guideFilter: Flow<GuideHaves?> = combine(showEmpty, _haves, _liveList, ::Triple)
+        .transform { (show, haves, live) ->
+            when {
+                show || live -> emit(null)
+                haves != null -> emit(haves)
+            }
+        }
 
     /** The rows of the guide: the profile's channels, in its own order, filtered by chip and search. */
     val channels: Flow<PagingData<ChannelEntity>> =
@@ -375,14 +391,17 @@ class GuideViewModel(
             Args(key, c, cust, hidden, q)
         }
             .combine(sortGuide) { args, sort -> args.copy(sort = sort) }
-            .combine(favoriteIds) { args, favorites -> args.copy(favorites = favorites) }
-            .combine(orderedContexts) { args, _ -> args }
-            .combine(combine(showEmpty, _haves) { show, haves -> haves.takeUnless { show } }) { args, haves ->
-                args.copy(haves = haves)
-            }
+            .combine(orderedContexts) { args, ordered -> args.copy(ordered = ordered) }
+            .combine(guideFilter) { args, haves -> args.copy(haves = haves) }
             .combine(_liveList) { args, live ->
                 if (live) args.copy(sort = SettingsRepository.GuideSort.LIVE_TV, haves = null) else args
             }
+            // Only the Favorites order reads them: a heart set under any other order (the programme
+            // sheet has one) must not rebuild the list and lose its place.
+            .combine(favoriteIds) { args, favorites ->
+                if (args.sort == SettingsRepository.GuideSort.FAVORITES) args.copy(favorites = favorites) else args
+            }
+            .distinctUntilChanged()
             .flatMapLatest { (key, c, cust, hidden, q, sort, favorites, haves) ->
                 if (c.profileId < 0) {
                     flowOf(PagingData.empty())
@@ -747,7 +766,7 @@ class GuideViewModel(
         val ids = guide.guideSourceIds()
         val programmes = epgDao.countForSources(ids)
         val guideChannels = if (programmes > 0) epgDao.countGuideChannels(ids) else 0
-        _stats.value = GuideStats(
+        val stats = GuideStats(
             guideChannels = guideChannels,
             programmes = programmes,
             catchupChannels = channelDao.countCatchup(ctx.value.liveSourceIds),
@@ -755,12 +774,15 @@ class GuideViewModel(
             // One row is enough to answer it, and one row is all that is read.
             mismatchedIds = programmes > 0 && channelDao.channelsWithGuide(ids, "", 1).isEmpty(),
         )
-        _haves.value = GuideHaves(
+        val haves = GuideHaves(
             epgKeys = if (programmes > 0) epgDao.guideProgrammeChannelIds(Int.MAX_VALUE).mapTo(HashSet()) { it.lowercase() } else emptySet(),
             shortEpgSources = sourceDao.getAllOnce()
                 .filter { it.type == tv.own.owntv.core.model.SourceType.XTREAM || it.type == tv.own.owntv.core.model.SourceType.STALKER }
                 .mapTo(HashSet()) { it.id },
         )
+        // Together: the list can wait for [haves], and the screen reads no stats as "not read yet".
+        _stats.value = stats
+        _haves.value = haves
         // The phone loads guide rows one at a time (see [row]) — core's own guide_row line covers
         // those. What is only measurable here is the cold-open stats pass and how much the row cache
         // is actually holding, which is what the television's per-row reads are compared to.

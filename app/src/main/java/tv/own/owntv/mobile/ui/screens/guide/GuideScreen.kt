@@ -348,12 +348,16 @@ fun GuideScreen(
             if (categories.firstOrNull { it.key == selected }?.sealed == true) {
                 tv.own.owntv.mobile.ui.categorylock.LockedCategoryState(onEnterPin = { lock.enterPin(selected) })
             } else if (channels.itemCount == 0) {
-                EmptyGuide(
-                    query = query,
-                    stats = stats,
-                    filterHidesEverything = sort == SettingsRepository.GuideSort.FAVORITES || sort == SettingsRepository.GuideSort.CATCHUP,
-                    onAddEpg = onAddEpg,
-                )
+                // Before the guide is read the list may still be waiting for it (Channels without
+                // guide off): nothing yet, rather than an empty state that is not true.
+                if (stats != null) {
+                    EmptyGuide(
+                        query = query,
+                        stats = stats,
+                        filterHidesEverything = sort == SettingsRepository.GuideSort.FAVORITES || sort == SettingsRepository.GuideSort.CATCHUP,
+                        onAddEpg = onAddEpg,
+                    )
+                }
             } else {
                 when (mode) {
                     SettingsRepository.GuideView.GRID -> GuideGrid(
