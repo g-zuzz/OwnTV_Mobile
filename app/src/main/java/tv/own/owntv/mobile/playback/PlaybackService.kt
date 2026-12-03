@@ -32,6 +32,7 @@ import tv.own.owntv.core.i18n.AppLocale
 import tv.own.owntv.core.i18n.LocaleStore
 import tv.own.owntv.mobile.MainActivity
 import tv.own.owntv.mobile.R
+import tv.own.owntv.mobile.ui.screens.library.VodTuner
 import tv.own.owntv.mobile.ui.screens.live.LiveTuner
 import tv.own.owntv.player.MediaMeta
 import tv.own.owntv.player.PlaybackSession
@@ -57,6 +58,7 @@ class PlaybackService : Service() {
 
     private val cast: CastController by inject()
     private val tuner: LiveTuner by inject()
+    private val vodTuner: VodTuner by inject()
     private val session: PlaybackSession by inject()
     private val localeStore: LocaleStore by inject()
 
@@ -134,7 +136,7 @@ class PlaybackService : Service() {
             ACTION_BACK -> remote?.seekBy(-step) ?: local.seekBy(-step)
             ACTION_FORWARD -> remote?.seekBy(step) ?: local.seekBy(step)
             ACTION_AUDIO_ONLY -> local.enterAudioOnly()
-            ACTION_STOP -> tuner.stop() // which stops this service in turn
+            ACTION_STOP -> stopPlayback() // which stops this service in turn
         }
         // Not sticky: a service the system restarts with no stream behind it would post a notification
         // for nothing playing, with no way for the user to make it go away.
@@ -143,8 +145,17 @@ class PlaybackService : Service() {
 
     /** Swiping the app out of Recents is not "keep playing in the background" — it is "close it". */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        tuner.stop()
+        stopPlayback()
         super.onTaskRemoved(rootIntent)
+    }
+
+    /**
+     * Whichever tuner has the stream, as the sleep timer does. A film or an episode is the VOD tuner's:
+     * stopping only the live one silenced a film here but left it "playing" everywhere else (the mini
+     * player, the resume timer, the provider's session), and left a cast one playing on the television.
+     */
+    private fun stopPlayback() {
+        if (vodTuner.playing.value != null) vodTuner.stop() else tuner.stop()
     }
 
     override fun onDestroy() {
