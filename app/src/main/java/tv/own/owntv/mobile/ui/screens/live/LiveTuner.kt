@@ -423,6 +423,18 @@ class LiveTuner(
     /** The channel [nowNext] was read for, as stored (not renamed), so the minute re-read asks the same. */
     private var nowNextChannel: ChannelEntity? = null
 
+    /** A channel [step] is about to open, with what is on it (null until read). */
+    data class Zap(val channel: ChannelEntity, val nowNext: EpgNowNext?)
+
+    private val _zapping = MutableStateFlow<Zap?>(null)
+
+    /**
+     * The channel Channel +/- or a sideways swipe has landed on while its stream waits out
+     * [ZAP_TUNE_DELAY_MS], so the player's controls can name it at once rather than showing the old
+     * channel until the stream opens. Null when no step is pending; [channel] stays the one on screen.
+     */
+    val zapping: StateFlow<Zap?> = _zapping
+
     private suspend fun loadNowNext(channel: ChannelEntity) {
         nowNextChannel = channel
         _nowNext.value = epgReader.nowNext(channel, custom.value, settings.epgOffsetMinutes.first())
@@ -699,9 +711,21 @@ class LiveTuner(
         val target = list[(index + delta).mod(list.size)]
         if (target.id == loadedId) return
         loadedId = target.id
+        // The controls show where the presses have got to straight away; only the stream waits.
+        val named = custom.value.itemNames[CustomizeKeys.channel(target)]?.let { target.copy(name = it) } ?: target
+        _zapping.value = Zap(named, null)
+        scope.launch {
+            val guide = runCatching { epgReader.nowNext(target, custom.value, settings.epgOffsetMinutes.first()) }.getOrNull()
+            if (_zapping.value?.channel?.id == target.id) _zapping.value = Zap(named, guide)
+        }
         live.launch {
-            kotlinx.coroutines.delay(ZAP_TUNE_DELAY_MS)
-            open(target)
+            try {
+                kotlinx.coroutines.delay(ZAP_TUNE_DELAY_MS)
+                open(target)
+            } finally {
+                // Opened, refused, or overtaken by another pick: the controls follow [channel] again.
+                if (_zapping.value?.channel?.id == target.id) _zapping.value = null
+            }
         }
     }
 
@@ -928,7 +952,7 @@ class LiveTuner(
         if (c.profileId < 0) return
         val category = channel.categoryId?.let { withContext(Dispatchers.IO) { categoryDao.getById(it) } }
         val list = withContext(Dispatchers.IO) {
-            if (category != null) {
+            val rows = if (category != null) {
                 channelDao.snapshotByCategoryManual(
                     categoryId = category.id,
                     profileId = c.profileId,
@@ -940,11 +964,13 @@ class LiveTuner(
                 // No category of its own: fall back to the profile's whole list, in provider order.
                 channelDao.snapshotAll(c.liveSourceIds.ifEmpty { listOf(-1L) }, SIBLING_LIMIT)
             }
+            // Filtered here, off the main thread: a category can hold a couple of thousand rows.
+            val cust = custom.value
+            rows
+                .filter { CustomizeKeys.channel(it) !in cust.hiddenItems && !cust.sealsItemIn(it.categoryId) }
+                .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
         }
-        val cust = custom.value
         _siblings.value = list
-            .filter { CustomizeKeys.channel(it) !in cust.hiddenItems && !cust.sealsItemIn(it.categoryId) }
-            .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
     }
 
     /** Already-aired programmes this channel's archive still holds, newest first. */
@@ -1207,6 +1233,7 @@ class LiveTuner(
         lastCatchup = null
         _channel.value = null
         _nowNext.value = null
+        _zapping.value = null
         _timelineProgrammes.value = emptyList()
         // Withdraw first: a session left published after the sound stops keeps answering the
         // lockscreen and the headphone button for a stream that no longer exists.

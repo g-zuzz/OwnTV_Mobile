@@ -161,6 +161,8 @@ fun PlayerScreen(
     val previousChannel by tuner.previousChannel.collectAsStateWithLifecycle()
     val film by vodTuner.playing.collectAsStateWithLifecycle()
     val nowNext by tuner.nowNext.collectAsStateWithLifecycle()
+    // Channel +/- and the sideways swipe: the controls name the channel stepped to before it opens.
+    val zapping by tuner.zapping.collectAsStateWithLifecycle()
     val siblings by tuner.siblings.collectAsStateWithLifecycle()
     // Held as States, not values: both tick about once a second while an archive plays, and only
     // the dock's clock, the Now/Next card and the live bar read them — values here would recompose
@@ -838,15 +840,16 @@ fun PlayerScreen(
             }
         }
 
+        val shownChannel = zapping?.channel ?: channel
         PlayerControls(
             player = player,
             engine = activeEngine,
             // Whichever tuner has the surface. Only one of them ever does.
-            title = channel?.name ?: film?.title.orEmpty(),
+            title = shownChannel?.name ?: film?.title.orEmpty(),
             // On a channel with a guide the Now/Next card carries the programme, so repeating it on
             // the title line would say the same thing twice on the narrowest row of the dock.
             subtitle = if (channel != null) null else film?.subtitle,
-            logoUrl = channel?.displayLogoUrl ?: film?.posterUrl,
+            logoUrl = shownChannel?.displayLogoUrl ?: film?.posterUrl,
             // Nothing is drawn over the picture in the little window: it is a thumbnail, and the
             // system draws its own buttons on top of it.
             // Held sideways the channel list is a panel over the picture alone: the controls step aside.
@@ -854,10 +857,11 @@ fun PlayerScreen(
             isLive = isLive,
             offsetSec = offsetSecState,
             archiveWindowSec = archiveWindowSec,
-            epg = nowNext,
+            // Not the old channel's programme under the new name while the new one's is still read.
+            epg = zapping.let { zap -> if (zap != null) zap.nowNext else nowNext },
             watchingWallMs = watchingWallMsState,
             timelineProgrammes = timelineProgrammes,
-            channelNumber = channel?.number?.takeIf { showChannelNumbers },
+            channelNumber = shownChannel?.number?.takeIf { showChannelNumbers },
             liveOnExo = liveOnExo,
             // Offered only where a swap makes sense. Rewound into the archive, a swap would
             // re-open the channel at the live edge and throw the user out of the rewind; a protected
