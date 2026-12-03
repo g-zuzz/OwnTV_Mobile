@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -172,6 +173,11 @@ fun GlassBackdropRoot(content: @Composable () -> Unit) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
+                    // Its own layer, so the ladder is recorded again only when the picture itself redraws
+                    // (it loads, or the screen changes size). In the root's layer it was re-recorded, and
+                    // the rungs in use re-rendered, on every redraw of anything there: each frame of the
+                    // header sliding away as a scroll starts, each frame of a sheet coming up.
+                    .graphicsLayer()
                     .drawWithContent {
                         sharp.record { this@drawWithContent.drawContent() }
                         if (frosted) {
