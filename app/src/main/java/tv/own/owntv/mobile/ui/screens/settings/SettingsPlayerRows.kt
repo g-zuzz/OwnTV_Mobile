@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.androidx.compose.koinViewModel
 import tv.own.owntv.core.brand.AppIconSwitcher
@@ -918,20 +920,30 @@ internal fun engineLabel(preference: EnginePreference): String {
     }
 }
 
-@Composable
-private fun trackLanguageName(code: String): String = when (code) {
-    "" -> stringResource(R.string.settings_none_auto)
-    TrackLanguages.ORIGINAL -> stringResource(R.string.settings_language_original)
-    else -> TrackLanguages.displayName(code, LocalConfiguration.current.locales[0])
-}
-
 /** No preference first, then (audio only) the title's original language, then every language by name. */
 @Composable
 private fun trackLanguageChoices(withOriginal: Boolean): List<SettingsChoice<String>> {
     val display = LocalConfiguration.current.locales[0]
-    val codes = listOf("") + listOfNotNull(TrackLanguages.ORIGINAL.takeIf { withOriginal }) + remember(display) { TrackLanguages.sortedFor(display) }
-    return codes.map { SettingsChoice(it, trackLanguageName(it)) }
+    val none = stringResource(R.string.settings_none_auto)
+    val original = stringResource(R.string.settings_language_original)
+    return remember(display, withOriginal, none, original) {
+        listOf(SettingsChoice("", none)) +
+            listOfNotNull(SettingsChoice(TrackLanguages.ORIGINAL, original).takeIf { withOriginal }) +
+            trackLanguageNames(display).map { (code, name) -> SettingsChoice(code, name) }
+    }
 }
+
+/**
+ * Every [TrackLanguages.CODES] with its name in [display], sorted by name; worked out once per display language.
+ * Each name is a scan of the platform's whole ISO language list, and these rows are built on every pass over
+ * the settings groups.
+ */
+internal fun trackLanguageNames(display: Locale): List<Pair<String, String>> =
+    trackLanguageNameCache.getOrPut(display) {
+        TrackLanguages.CODES.map { it to TrackLanguages.displayName(it, display) }.sortedBy { it.second.lowercase(display) }
+    }
+
+private val trackLanguageNameCache = ConcurrentHashMap<Locale, List<Pair<String, String>>>()
 
 /** [noneRes] ("Auto" / "Off") for 0, else the picture height ("1080p"). */
 @Composable
