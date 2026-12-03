@@ -341,7 +341,8 @@ class LibraryViewModel(
 
     private data class Args(
         val key: LiveKey,
-        val ctx: ActiveProfileSources,
+        /** The profile and the playlists the query reads (see [args]). */
+        val sources: Pair<Long, List<Long>>,
         val cust: SectionCustomizations,
         val hidden: Set<Long>,
         val query: String = "",
@@ -361,25 +362,38 @@ class LibraryViewModel(
      * The search and the sort order are inputs of the pager, so changing either re-queries. The order
      * used to be read once, when the pager was made — so picking another one in the sheet re-sorted
      * nothing until something else happened to rebuild the list.
+     *
+     * Of the profile's playlists only the ids the query reads count: the whole [ctx] changes whenever a
+     * sync finishes (each playlist's last-synced time), and a pager rebuilt for that starts over from the
+     * top, losing a deep scroll position; the query's own paging source already reloads on new titles.
      */
-    private fun args(selected: Flow<LiveKey>, sort: Flow<SettingsRepository.SortMode>): Flow<Args> =
-        combine(selected, ctx, customOnceRead.filterNotNull(), hiddenCategoryIds, ::Args)
+    private fun args(selected: Flow<LiveKey>, sort: Flow<SettingsRepository.SortMode>, type: MediaType): Flow<Args> =
+        combine(
+            selected,
+            ctx.map { it.profileId to it.sourceIdsFor(type) }.distinctUntilChanged(),
+            customOnceRead.filterNotNull(),
+            hiddenCategoryIds,
+            ::Args,
+        )
+            // The same inputs again (the customizations are re-read after each sync) are not a new list.
+            .distinctUntilChanged()
             .combine(orderedContexts) { args, _ -> args }
             .combine(_query.debounce(SEARCH_DEBOUNCE_MS)) { args, q -> args.copy(query = q.trim()) }
             .combine(sort) { args, s -> args.copy(sort = s) }
 
     /** The films of the current selection. Collected only while the Movies tab is on screen. */
     val movies: Flow<PagingData<VodItem>> =
-        args(_selectedMovies, settings.sortMovies)
-            .flatMapLatest { (key, c, cust, hidden, query, sort) ->
-                if (c.profileId < 0) {
+        args(_selectedMovies, settings.sortMovies, MediaType.MOVIE)
+            .flatMapLatest { (key, sources, cust, hidden, query, sort) ->
+                val (profileId, sourceIds) = sources
+                if (profileId < 0) {
                     flowOf(PagingData.empty())
                 } else {
                     Pager(pagingConfig()) {
                         moviePagingSource(
                             key = key,
-                            profileId = c.profileId,
-                            sourceIds = c.sourceIdsFor(MediaType.MOVIE),
+                            profileId = profileId,
+                            sourceIds = sourceIds,
                             query = query,
                             sort = sort,
                             movieDao = movieDao,
@@ -397,16 +411,17 @@ class LibraryViewModel(
 
     /** [movies] for shows. */
     val series: Flow<PagingData<VodItem>> =
-        args(_selectedSeries, settings.sortSeries)
-            .flatMapLatest { (key, c, cust, hidden, query, sort) ->
-                if (c.profileId < 0) {
+        args(_selectedSeries, settings.sortSeries, MediaType.SERIES)
+            .flatMapLatest { (key, sources, cust, hidden, query, sort) ->
+                val (profileId, sourceIds) = sources
+                if (profileId < 0) {
                     flowOf(PagingData.empty())
                 } else {
                     Pager(pagingConfig()) {
                         seriesPagingSource(
                             key = key,
-                            profileId = c.profileId,
-                            sourceIds = c.sourceIdsFor(MediaType.SERIES),
+                            profileId = profileId,
+                            sourceIds = sourceIds,
                             query = query,
                             sort = sort,
                             seriesDao = seriesDao,

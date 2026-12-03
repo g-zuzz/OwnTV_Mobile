@@ -412,10 +412,20 @@ class LiveViewModel(
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing
 
-    private data class Args(val key: LiveKey, val ctx: ActiveProfileSources, val cust: SectionCustomizations, val hidden: Set<Long>)
+    /** [sources]: the profile and the playlists the channel query reads, from [pagerSources]. */
+    private data class Args(val key: LiveKey, val sources: Pair<Long, List<Long>>, val cust: SectionCustomizations, val hidden: Set<Long>)
+
+    /**
+     * The part of [ctx] the channel query reads. The whole of it changes whenever a sync finishes (each
+     * playlist's last-synced time), and a pager rebuilt for that starts over from the top, losing a deep
+     * scroll position; the query's own paging source already reloads when the channels change.
+     */
+    private val pagerSources = ctx.map { it.profileId to it.liveSourceIds }.distinctUntilChanged()
 
     val channels: Flow<PagingData<ChannelEntity>> =
-        combine(_selected, ctx, customOnceRead.filterNotNull(), hiddenCategoryIds, ::Args)
+        combine(_selected, pagerSources, customOnceRead.filterNotNull(), hiddenCategoryIds, ::Args)
+            // The same inputs again (the customizations are re-read after each sync) are not a new list.
+            .distinctUntilChanged()
             // A folder gaining or losing a manual order changes which query is correct, and the
             // cheap one does not observe content_order — so the pager has to be rebuilt. So does the
             // order tool, and the search field (settled for a moment, so each letter is not a query).
@@ -423,8 +433,9 @@ class LiveViewModel(
             .combine(sortMode) { args, _ -> args }
             .combine(_query.debounce(SEARCH_DEBOUNCE_MS).map { it.trim() }.distinctUntilChanged()) { args, q -> args to q }
             .flatMapLatest { (args, q) ->
-                val (key, c, cust, hidden) = args
-                if (c.profileId < 0) {
+                val (key, sources, cust, hidden) = args
+                val (profileId, sourceIds) = sources
+                if (profileId < 0) {
                     flowOf(PagingData.empty())
                 } else {
                     // Placeholders off — see the Guide's pager: a not-yet-loaded channel draws a row
@@ -442,8 +453,8 @@ class LiveViewModel(
                     ) {
                         livePagingSource(
                             key = key,
-                            profileId = c.profileId,
-                            sourceIds = c.liveSourceIds,
+                            profileId = profileId,
+                            sourceIds = sourceIds,
                             query = q,
                             sort = sortMode.value,
                             channelDao = channelDao,

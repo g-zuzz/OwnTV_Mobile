@@ -359,7 +359,8 @@ class GuideViewModel(
 
     private data class Args(
         val key: LiveKey,
-        val ctx: ActiveProfileSources,
+        /** The profile and the playlists the channel query reads, from [pagerSources]. */
+        val sources: Pair<Long, List<Long>>,
         val cust: SectionCustomizations,
         val hidden: Set<Long>,
         val query: String,
@@ -384,11 +385,18 @@ class GuideViewModel(
             }
         }
 
+    /**
+     * The part of [ctx] the channel query reads. The whole of it changes whenever a sync finishes (each
+     * playlist's last-synced time), and a pager rebuilt for that starts over from the top, losing a deep
+     * scroll position; the query's own paging source already reloads when the channels change.
+     */
+    private val pagerSources = ctx.map { it.profileId to it.liveSourceIds }.distinctUntilChanged()
+
     /** The rows of the guide: the profile's channels, in its own order, filtered by chip and search. */
     val channels: Flow<PagingData<ChannelEntity>> =
-        combine(_selected, ctx, custom, hiddenCategoryIds, _query.debounce(SEARCH_DEBOUNCE_MS).distinctUntilChanged()) {
-            key, c, cust, hidden, q ->
-            Args(key, c, cust, hidden, q)
+        combine(_selected, pagerSources, custom, hiddenCategoryIds, _query.debounce(SEARCH_DEBOUNCE_MS).distinctUntilChanged()) {
+            key, sources, cust, hidden, q ->
+            Args(key, sources, cust, hidden, q)
         }
             .combine(sortGuide) { args, sort -> args.copy(sort = sort) }
             .combine(orderedContexts) { args, ordered -> args.copy(ordered = ordered) }
@@ -402,8 +410,9 @@ class GuideViewModel(
                 if (args.sort == SettingsRepository.GuideSort.FAVORITES) args.copy(favorites = favorites) else args
             }
             .distinctUntilChanged()
-            .flatMapLatest { (key, c, cust, hidden, q, sort, favorites, haves) ->
-                if (c.profileId < 0) {
+            .flatMapLatest { (key, sources, cust, hidden, q, sort, favorites, haves) ->
+                val (profileId, sourceIds) = sources
+                if (profileId < 0) {
                     flowOf(PagingData.empty())
                 } else {
                     // Placeholders off, and it is not a preference: a lineup of 50 000 channels
@@ -423,8 +432,8 @@ class GuideViewModel(
                     ) {
                         livePagingSource(
                             key = key,
-                            profileId = c.profileId,
-                            sourceIds = c.liveSourceIds,
+                            profileId = profileId,
+                            sourceIds = sourceIds,
                             query = q,
                             sort = sort.querySort(),
                             channelDao = channelDao,
