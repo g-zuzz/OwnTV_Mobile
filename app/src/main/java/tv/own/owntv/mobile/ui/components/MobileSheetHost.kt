@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -297,7 +298,7 @@ private fun BoxScope.SheetLayer(entry: SheetEntry) {
         }
     }
 
-    // Read only from the draw and placement lambdas below: the offset changes every frame of a drag
+    // Read only from the layer and placement lambdas below: the offset changes every frame of a drag
     // or animation, and reading it here would recompose the whole host each frame.
     val offset = { if (state.anchors.size > 0) state.requireOffset() else sheetHeight.toFloat() }
     val stagePalette = LocalStagePalette.current
@@ -311,7 +312,14 @@ private fun BoxScope.SheetLayer(entry: SheetEntry) {
         Modifier
             .fillMaxSize()
             .onSizeChanged { containerHeight = it.height }
-            .drawBehind { drawRect(stagePalette.scrim.let { it.copy(alpha = it.alpha * shown() * (1f - backProgress.value)) }) }
+            // The fade is its own layer's alpha, not the colour's. Read in a draw lambda with no layer of
+            // its own, the offset redrew the layer the whole app sits in on every frame of the slide.
+            .graphicsLayer {
+                alpha = shown() * (1f - backProgress.value)
+                // One rectangle: the alpha goes on the paint, with no offscreen copy of the screen.
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            }
+            .drawBehind { drawRect(stagePalette.scrim) }
             // Tapping away is a dismissal, and it is the sheet that animates out rather than the
             // whole layer blinking off. The scrim also swallows the touches the page behind must not
             // receive while a modal sheet is open. It must never take focus: it is a full-screen

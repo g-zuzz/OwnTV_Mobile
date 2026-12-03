@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -183,12 +184,17 @@ fun rememberStageBackdrop(): StageBackdrop? {
 /**
  * Records what this element draws into [backdrop] — sharp, and a 22 dp blur of it at 150% saturation —
  * while drawing it as usual.
+ *
+ * In a layer of its own, so the copy is recorded again only when what this element draws changes. In
+ * the layer of whatever holds it, any redraw there — a sheet's scrim fading, the sheet sliding — re-ran
+ * the recording, and with it a full-screen offscreen render of the blur, on every frame.
  */
 fun Modifier.stageBackdropSource(backdrop: StageBackdrop?): Modifier =
     if (backdrop == null) {
         this
     } else {
         this
+            .graphicsLayer()
             .onGloballyPositioned { backdrop.origin = it.positionInRoot() }
             .drawWithContent {
                 backdrop.sharp.record { this@drawWithContent.drawContent() }
