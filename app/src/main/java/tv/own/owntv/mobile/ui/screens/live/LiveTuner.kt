@@ -692,7 +692,12 @@ class LiveTuner(
     fun switchTo(channel: ChannelEntity) {
         if (channel.id == loadedId) return
         loadedId = channel.id
-        live.launch { open(channel) }
+        live.launch {
+            open(channel)
+            // A channel from another category (the player's picker, a number typed in, another
+            // playlist's copy): Channel +/- and the sideways swipe step through its own list from here.
+            if (_channel.value?.id == channel.id && _siblings.value.none { it.id == channel.id }) loadSiblings(channel)
+        }
     }
 
     /**
