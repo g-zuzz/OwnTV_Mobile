@@ -128,10 +128,17 @@ class CustomizeItemsViewModel(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), tv.own.owntv.core.customize.SectionCustomizations())
 
-    /** Paged items in this category, with customizations applied (display names, hidden state). */
-    private val allItems: Flow<PagingData<CustomizeItemRow>> = combine(_catInfo, hasOrder, customizeForItems) { ci, ordered, cust ->
-        Triple(ci, ordered, cust)
-    }.flatMapLatest { (ci, ordered, cust) ->
+    /**
+     * Paged items in this category as the provider names them. A new pager only when the profile, the category
+     * or its ordering changes: a hide or a rename used to make one too, which dropped the loaded pages and sent a
+     * long list back to its first rows. The profile is in the key because a custom category's rows are read for
+     * it, and the first pager is made before the profile has loaded.
+     */
+    private val storedItems: Flow<PagingData<CustomizeItemRow>> = combine(
+        ctx.map { it.profileId }.distinctUntilChanged(), _catInfo, hasOrder,
+    ) { _, ci, ordered ->
+        ci to ordered
+    }.flatMapLatest { (ci, ordered) ->
         if (ci == null) flowOf(PagingData.empty())
         else {
             // Placeholders off — see the Guide's pager: a not-yet-loaded row draws nothing, and a
@@ -144,10 +151,15 @@ class CustomizeItemsViewModel(
                 .flow
                 .map { pagingData ->
                     pagingData.map { entity ->
-                        mapToRow(entity, ci.mediaType, cust)
+                        mapToRow(entity, ci.mediaType)
                     }
                 }
         }
+    }.cachedIn(viewModelScope)
+
+    /** Paged items in this category, with customizations applied (display names, hidden state) to the pages loaded. */
+    private val allItems: Flow<PagingData<CustomizeItemRow>> = combine(storedItems, customizeForItems) { pagingData, cust ->
+        pagingData.map { it.customized(cust) }
     }.cachedIn(viewModelScope)
 
     val items: Flow<PagingData<CustomizeItemRow>> = combine(allItems, _visibilityFilter) { pagingData, filter ->
@@ -309,11 +321,10 @@ class CustomizeItemsViewModel(
         }
     }
 
-    /** Maps one entity (any media type) to [CustomizeItemRow] with customizations applied. */
+    /** Maps one entity (any media type) to [CustomizeItemRow] as stored; [customized] applies the customizations. */
     private fun mapToRow(
         entity: Any,
         mediaType: MediaType,
-        cust: tv.own.owntv.core.customize.SectionCustomizations,
     ): CustomizeItemRow {
         val name: String
         val itemId: Long
@@ -343,11 +354,18 @@ class CustomizeItemsViewModel(
             key = key,
             itemId = itemId,
             originalName = name,
-            displayName = cust.itemNames[key] ?: name,
-            hidden = key in cust.hiddenItems,
-            renamed = key in cust.itemNames,
+            displayName = name,
+            hidden = false,
+            renamed = false,
         )
     }
+
+    /** The row with [cust] applied: its display name and hidden state. */
+    private fun CustomizeItemRow.customized(cust: tv.own.owntv.core.customize.SectionCustomizations): CustomizeItemRow = copy(
+        displayName = cust.itemNames[key] ?: originalName,
+        hidden = key in cust.hiddenItems,
+        renamed = key in cust.itemNames,
+    )
 
     // --- Mutations ---
 
