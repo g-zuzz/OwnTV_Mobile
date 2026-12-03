@@ -107,14 +107,18 @@ fun SettingsPlaylistsPage(
                 item(key = "home") { tv.own.owntv.mobile.ui.stage.StageGroupLabel(stringResource(R.string.settings_sources_home)) }
             }
             item(key = source.id) {
+                // One flow per row, not one per recomposition: a new flow restarts the collection, and a restarted
+                // count reads the catalogue again — during an import, back to back for as long as rows arrive.
+                val countsFlow = remember(source.id) { vm.contentCounts(source.id) }
+                val syncFlow = remember(source.id) { vm.syncState(source.id) }
                 PlaylistRow(
                     source = source,
                     index = index,
                     isDefault = source.id == defaultId,
                     expiry = expiry[source.id],
                     isDeleting = source.id in deleting,
-                    counts = vm.contentCounts(source.id).collectAsStateWithLifecycle(null).value,
-                    syncState = vm.syncState(source.id).collectAsStateWithLifecycle(CatalogSyncState.Idle).value,
+                    counts = countsFlow.collectAsStateWithLifecycle(null).value,
+                    syncState = syncFlow.collectAsStateWithLifecycle(CatalogSyncState.Idle).value,
                     onClick = { if (source.id !in deleting) menuSource = source },
                 )
             }
@@ -137,8 +141,8 @@ fun SettingsPlaylistsPage(
 
     // The playlist's header, then Re-sync · Re-sync and remove · Edit · Names · Info · Auto refresh · Default · Delete.
     menuSource?.let { source ->
-        val syncing = vm.syncState(source.id).collectAsStateWithLifecycle(CatalogSyncState.Idle).value.isActive
-        val counts = vm.contentCounts(source.id).collectAsStateWithLifecycle(null).value
+        val syncing = remember(source.id) { vm.syncState(source.id) }.collectAsStateWithLifecycle(CatalogSyncState.Idle).value.isActive
+        val counts = remember(source.id) { vm.contentCounts(source.id) }.collectAsStateWithLifecycle(null).value
         val close = { menuSource = null }
         MobileBottomSheet(onDismissRequest = close) {
             StageSheetHeader(

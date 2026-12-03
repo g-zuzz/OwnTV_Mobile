@@ -87,11 +87,13 @@ fun SettingsEpgSourcesPage(
         if (sources.isEmpty()) item(key = "empty") { PageNote(stringResource(R.string.settings_epg_sources_empty)) }
         sources.forEach { source ->
             item(key = source.id) {
+                // One flow per row, as on the Playlists page, so a recomposition does not restart the collection.
+                val syncFlow = remember(source.id) { vm.observeSync(source.id) }
                 EpgRow(
                     source = source,
                     autoRefresh = autoRefresh[source.id] ?: EpgRefresh.OFF,
                     counts = { vm.counts(source.id) },
-                    syncState = vm.observeSync(source.id).collectAsStateWithLifecycle(EpgSyncState.Idle).value,
+                    syncState = syncFlow.collectAsStateWithLifecycle(EpgSyncState.Idle).value,
                     isDeleting = source.id in deleting,
                     onClick = { if (source.id !in deleting) menuSource = source },
                 )
@@ -101,7 +103,7 @@ fun SettingsEpgSourcesPage(
     }
 
     menuSource?.let { source ->
-        val syncing = vm.observeSync(source.id).collectAsStateWithLifecycle(EpgSyncState.Idle).value.isActive
+        val syncing = remember(source.id) { vm.observeSync(source.id) }.collectAsStateWithLifecycle(EpgSyncState.Idle).value.isActive
         val close = { menuSource = null }
         MobileBottomSheet(onDismissRequest = close) {
             // Where two feeds list one channel, the higher one is shown; with one feed there is nothing to rank.
