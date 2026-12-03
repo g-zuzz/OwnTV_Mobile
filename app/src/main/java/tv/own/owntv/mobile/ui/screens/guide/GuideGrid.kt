@@ -27,7 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -126,6 +128,18 @@ internal fun GuideGrid(
             val to = ((now - window.start).toFloat() / MINUTE_MS * minutePx - areaPx / 2f).toInt().coerceAtLeast(0)
             timeScroll.animateScrollTo(to)
         }
+        // The stretch of the day the rows compose cells for: what is in view and half an hour either
+        // side, moved in half-hour steps. A row builds the few cells you can see rather than the whole
+        // day, and a sideways drag recomposes the rows only when it crosses a step.
+        val composedSpan = remember(window.start, window.end, minutePx, areaPx) {
+            derivedStateOf {
+                if (minutePx <= 0f) return@derivedStateOf window.start..window.end
+                val step = TICK_MINUTES * MINUTE_MS
+                val first = (timeScroll.value / minutePx * MINUTE_MS).toLong() / step - 1
+                val last = ((timeScroll.value + areaPx) / minutePx * MINUTE_MS).toLong() / step + 2
+                (window.start + first * step)..(window.start + last * step)
+            }
+        }
 
         Column(Modifier.fillMaxSize()) {
             // The ruler: a time every half hour (10.5 / 700 dim), the accent chip on now.
@@ -177,6 +191,7 @@ internal fun GuideGrid(
                             timeScroll = timeScroll,
                             totalWidth = totalWidth,
                             minuteWidth = minuteWidth,
+                            composedSpan = { composedSpan.value },
                             nowMs = nowMs,
                             marks = marks,
                             picked = picked,
@@ -222,6 +237,8 @@ private fun GuideGridRow(
     timeScroll: ScrollState,
     totalWidth: Dp,
     minuteWidth: Dp,
+    /** The times worth composing cells for; read here, so only the rows recompose when it moves. */
+    composedSpan: () -> LongRange,
     nowMs: Long,
     marks: GuideMarks,
     picked: Pair<Long, Long>?,
@@ -273,30 +290,40 @@ private fun GuideGridRow(
                     GapCell(start = 0.dp, width = totalWidth, timeScroll = timeScroll)
                     return@Box
                 }
+                // Only the cells that reach into the composed span; keyed, so a cell keeps its
+                // composition when the span moves and the cells before it drop out.
+                val span = composedSpan()
+                fun inSpan(from: Long, to: Long) = to > span.first && from < span.last
                 var cursor = window.start
                 rows.forEach { p ->
                     val start = p.startMs.coerceAtLeast(window.start)
                     val end = p.stopMs.coerceAtMost(window.end)
                     if (end <= cursor) return@forEach
                     // A stretch the feed leaves empty is its own dim cell, not a hole in the row.
-                    if (start > cursor) GapCell(x(cursor), x(start) - x(cursor), timeScroll)
+                    if (start > cursor && inSpan(cursor, start)) key(cursor, GapKey) { GapCell(x(cursor), x(start) - x(cursor), timeScroll) }
                     val from = maxOf(start, cursor)
-                    ProgrammeCell(
-                        programme = p,
-                        start = x(from),
-                        width = x(end) - x(from),
-                        timeScroll = timeScroll,
-                        nowMs = nowMs,
-                        catchup = channel.catchup && p.startMs <= nowMs,
-                        reminder = (channel.id to p.startMs) in marks.reminders,
-                        recording = (channel.id to p.startMs) in marks.recordings,
-                        picked = picked == channel.id to p.startMs,
-                        onTap = { onTap(channel, p) },
-                        onHold = { onHold(channel, p) },
-                    )
+                    if (inSpan(from, end)) key(p.startMs) {
+                        ProgrammeCell(
+                            programme = p,
+                            start = x(from),
+                            width = x(end) - x(from),
+                            timeScroll = timeScroll,
+                            // Worked out here, so the clock's tick only recomposes the cells it changes.
+                            onNow = p.startMs <= nowMs && nowMs < p.stopMs,
+                            past = p.stopMs <= nowMs,
+                            catchup = channel.catchup && p.startMs <= nowMs,
+                            reminder = (channel.id to p.startMs) in marks.reminders,
+                            recording = (channel.id to p.startMs) in marks.recordings,
+                            picked = picked == channel.id to p.startMs,
+                            onTap = { onTap(channel, p) },
+                            onHold = { onHold(channel, p) },
+                        )
+                    }
                     cursor = end
                 }
-                if (cursor < window.end && rows.last().stopMs <= window.end) GapCell(x(cursor), x(window.end) - x(cursor), timeScroll)
+                if (cursor < window.end && rows.last().stopMs <= window.end && inSpan(cursor, window.end)) {
+                    key(cursor, GapKey) { GapCell(x(cursor), x(window.end) - x(cursor), timeScroll) }
+                }
             }
         }
     }
@@ -309,7 +336,8 @@ private fun ProgrammeCell(
     start: Dp,
     width: Dp,
     timeScroll: ScrollState,
-    nowMs: Long,
+    onNow: Boolean,
+    past: Boolean,
     catchup: Boolean,
     reminder: Boolean,
     recording: Boolean,
@@ -320,8 +348,6 @@ private fun ProgrammeCell(
     val palette = LocalStagePalette.current
     val accent = stageAccent
     val times = rememberGuideTimeFormat()
-    val onNow = programme.startMs <= nowMs && nowMs < programme.stopMs
-    val past = programme.stopMs <= nowMs
     val fill = when {
         picked -> accent.accent
         onNow -> palette.ink.copy(alpha = 0.085f)
@@ -480,6 +506,9 @@ internal fun GuideTimeline(
 }
 
 private const val MINUTE_MS = 60_000L
+
+/** Sets a gap cell's key apart from a programme's that starts where the gap does. */
+private object GapKey
 
 /** How long a catch-up row stays on screen before its past days are asked for. */
 private const val ARCHIVE_ROW_VISIBLE_MS = 600L
