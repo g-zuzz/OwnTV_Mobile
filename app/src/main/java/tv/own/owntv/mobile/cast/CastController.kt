@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,17 +42,18 @@ interface CastHandoff {
  * which is the one question a tuner has to ask before starting its own engine.
  *
  * **Google Play services may not be there at all** (an emulator image without it, a de-Googled
- * phone). [CastContext.getSharedInstance] throws in that case, so it is caught: casting simply never
- * becomes available and every other path behaves as though this class did not exist.
+ * phone). [CastContext.getSharedInstance] fails in that case, so the failure is ignored: casting simply
+ * never becomes available and every other path behaves as though this class did not exist.
+ *
+ * The Cast context is built off the main thread and joined when it is ready. This class is created
+ * while the activity starts, so building it there loaded the Cast framework from Play services on the
+ * main thread before the first frame of every cold start, whether or not anything is ever cast.
  */
 class CastController(
     private val context: Context,
     private val session: PlaybackSession,
     private val seekStepMs: StateFlow<Long>,
 ) {
-
-    private val castContext: CastContext? =
-        runCatching { CastContext.getSharedInstance(context) }.getOrNull()
 
     private val _engine = MutableStateFlow<CastPlaybackEngine?>(null)
 
@@ -96,11 +98,19 @@ class CastController(
 
     init {
         runCatching {
-            castContext?.sessionManager?.addSessionManagerListener(listener, CastSession::class.java)
-            // A session can already be up when this class is built — the app was reopened while the
-            // television was still playing. Recorded, so the next offer() goes straight to it.
-            connected = castContext?.sessionManager?.currentCastSession?.takeIf { it.isConnected }
-            _deviceName.value = connected?.castDevice?.friendlyName
+            CastContext.getSharedInstance(context, Dispatchers.IO.asExecutor())
+                .addOnSuccessListener { castContext -> join(castContext) }
+        }
+    }
+
+    /** On the main thread, once the Cast context is ready. */
+    private fun join(castContext: CastContext) {
+        runCatching {
+            castContext.sessionManager.addSessionManagerListener(listener, CastSession::class.java)
+            // A session can already be up — the app was reopened while the television was still
+            // playing. Taken as one starting now: recorded, so the next offer() goes straight to it, and
+            // anything that began here before the context was ready moves over as it would then.
+            castContext.sessionManager.currentCastSession?.takeIf { it.isConnected }?.let(::takeOver)
         }
     }
 

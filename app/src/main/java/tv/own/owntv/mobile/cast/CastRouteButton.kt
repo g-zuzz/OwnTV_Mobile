@@ -11,6 +11,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.mediarouter.app.MediaRouteButton
 import com.google.android.gms.cast.framework.CastButtonFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import tv.own.owntv.mobile.R
 
 /**
@@ -49,9 +51,13 @@ fun CastRouteButton(light: Boolean, modifier: Modifier = Modifier) {
                 if (light) R.style.Theme_OwnTVMobile_CastButton else R.style.Theme_OwnTVMobile_CastButton_Dark,
             )
             MediaRouteButton(themed).also { button ->
-                // Throws where Google Play services is missing, which is a phone that cannot cast at
-                // all: the button then simply never shows itself.
-                runCatching { CastButtonFactory.setUpMediaRouteButton(context.applicationContext, button) }
+                // Fails where Google Play services is missing, which is a phone that cannot cast at
+                // all: the button then simply never shows itself. The Cast context it needs is built off
+                // the main thread, so the first frame of the top bar does not wait for it; the button
+                // stays hidden until then, as it does until a receiver is found.
+                runCatching {
+                    CastButtonFactory.setUpMediaRouteButton(context.applicationContext, Dispatchers.IO.asExecutor(), button)
+                }
             }
         },
     )
