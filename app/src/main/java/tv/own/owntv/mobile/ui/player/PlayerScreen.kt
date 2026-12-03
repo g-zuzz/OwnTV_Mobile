@@ -59,6 +59,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.delay
@@ -325,6 +326,9 @@ fun PlayerScreen(
     // badge, Go Live pill or programme timeline anywhere.
     val replaying by tuner.replaying.collectAsStateWithLifecycle()
     val isLive = channel != null && !replaying
+    // The same, for the gesture handler: its loop keeps the callbacks it started with for as long as it
+    // runs, and a replay rolls on into live (or live turns into a replay) with the player still open.
+    val liveNow by rememberUpdatedState(isLive)
 
     // "Go back to…", for a live channel whose provider keeps an archive — or its own saved copy,
     // which exists only once the tune has started saving. Recomputed per channel, since the depth of
@@ -666,12 +670,12 @@ fun PlayerScreen(
             .then(if (locked) Modifier.pointerInput(Unit) { detectTapGestures { showUnlock() } } else Modifier.playerGestures(
                 onTap = { controlsVisible = !controlsVisible },
                 onDoubleTapLeft = {
-                    skip(tuner, isLive, forward = false)
+                    skip(tuner, liveNow, forward = false)
                     tick()
                     showHud(GestureFeedback.Skip(forward = false, deltaMs = player.seekStepMs.value))
                 },
                 onDoubleTapRight = {
-                    skip(tuner, isLive, forward = true)
+                    skip(tuner, liveNow, forward = true)
                     tick()
                     showHud(GestureFeedback.Skip(forward = true, deltaMs = player.seekStepMs.value))
                 },
@@ -684,7 +688,7 @@ fun PlayerScreen(
                 },
                 onScrubEnd = {
                     scrubFraction = null
-                    if (isLive) {
+                    if (liveNow) {
                         val window = tuner.archiveWindowSec()
                         if (window > 0) tuner.scrubLive((-carry.scrub * window).toInt())
                     } else if (duration > 0) {
@@ -731,22 +735,26 @@ fun PlayerScreen(
                 },
                 onSwipeDown = {
                     // Films and series have no channel list, so for them the swipe always docks.
-                    if (isLive && swipeDownAction == SettingsRepository.SwipeDownAction.CHANNELS) {
+                    if (liveNow && swipeDownAction == SettingsRepository.SwipeDownAction.CHANNELS) {
                         sheet = PlayerSheet.CHANNELS
                     } else {
                         onExit()
                     }
                 },
-                onSwipeUp = { if (isLive) sheet = PlayerSheet.CHANNELS },
+                onSwipeUp = { if (liveNow) sheet = PlayerSheet.CHANNELS },
                 onSpeedHold = { held ->
-                    if (isLive) return@playerGestures
                     if (held) {
+                        if (liveNow) return@playerGestures
                         carry.speedBefore = player.speed.value
                         player.setSpeed(SPEED_HOLD)
                         tick()
                         showHud(GestureFeedback.Speed(SPEED_HOLD))
                     } else {
-                        player.setSpeed(carry.speedBefore)
+                        // Whatever the stream became under the finger: a hold that sped a replay up puts
+                        // the speed back even if the replay has since rolled on into live.
+                        val before = carry.speedBefore ?: return@playerGestures
+                        carry.speedBefore = null
+                        player.setSpeed(before)
                         showHud(null)
                     }
                 },
@@ -1399,7 +1407,9 @@ private class SystemVolumeSwipe(context: android.content.Context, private val en
 private class Carry {
     var scrub = 0f
     var volume = 0f
-    var speedBefore = 1.0
+
+    /** The speed a press-and-hold replaced, while one is holding it at [SPEED_HOLD]. */
+    var speedBefore: Double? = null
 }
 
 /** How long a live stall lasts before the player says it is reconnecting (the TV's value). */
