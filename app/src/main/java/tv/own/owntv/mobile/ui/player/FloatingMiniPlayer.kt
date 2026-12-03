@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -153,14 +154,19 @@ fun FloatingMiniPlayer(
         val margin = with(density) { MARGIN.toPx() }
         val areaWidth = with(density) { maxWidth.toPx() }
         val areaHeight = with(density) { maxHeight.toPx() }
+        // The gesture loop below keeps the lambdas it started with for as long as it runs, so the room a
+        // drag is held to is read through state. Captured as it was, a drag after a rotation was still
+        // clamped to the old screen: short of the new right edge, and able to go off the bottom.
+        val roomWidth by rememberUpdatedState(areaWidth)
+        val roomHeight by rememberUpdatedState(areaHeight)
         var windowWidth by remember { mutableFloatStateOf(0f) }
         var windowHeight by remember { mutableFloatStateOf(0f) }
         var offsetX by remember { mutableFloatStateOf(0f) }
         var offsetY by remember { mutableFloatStateOf(0f) }
         var pinch by remember { mutableFloatStateOf(1f) }
 
-        fun maxX() = (areaWidth - windowWidth - margin).coerceAtLeast(margin)
-        fun maxY() = (areaHeight - windowHeight - margin).coerceAtLeast(margin)
+        fun maxX() = (roomWidth - windowWidth - margin).coerceAtLeast(margin)
+        fun maxY() = (roomHeight - windowHeight - margin).coerceAtLeast(margin)
 
         // Bottom right to begin with, and re-placed whenever the window or the screen changes size —
         // a rotation or a pinch must never leave it half off the edge.
@@ -206,7 +212,7 @@ fun FloatingMiniPlayer(
                         if (total.y > DISMISS_DRAG_PX && kotlin.math.abs(total.x) < total.y / 2f) {
                             onStop()
                         } else if (snapToEdges) {
-                            offsetX = if (offsetX + windowWidth / 2f < areaWidth / 2f) margin else maxX()
+                            offsetX = if (offsetX + windowWidth / 2f < roomWidth / 2f) margin else maxX()
                         }
                     },
                     onZoom = { zoom ->
