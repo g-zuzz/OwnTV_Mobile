@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -343,18 +344,30 @@ fun StageRail(
     @Composable
     fun Item(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, onTap: () -> Unit) {
         val interaction = remember { MutableInteractionSource() }
+        // A pressed item takes the current place's tile while the finger is down, as a pressed row does, so a
+        // tap that registered can be told from one that missed.
+        val pressed by interaction.collectIsPressedAsState()
+        // The touch target is the rail's whole width, not just the drawn 40 dp tile: of the 9 dp of glass
+        // either side of it, only the 4 dp the minimum touch target adds took taps before.
         Box(
             Modifier
-                .size(40.dp, itemHeight)
-                .clip(RoundedCornerShape(14.dp))
-                .then(if (on) Modifier.background(accent.copy(alpha = 0.14f)) else Modifier)
+                .fillMaxWidth()
+                .height(itemHeight)
                 .stageClickable(interaction, onTap, null, Role.Tab)
                 .semantics {
                     selected = on
                     contentDescription = label
                 },
             contentAlignment = Alignment.Center,
-        ) { StageIcon(icon, 19.dp, if (on) accent else palette.navText) }
+        ) {
+            Box(
+                Modifier
+                    .size(40.dp, itemHeight)
+                    .clip(RoundedCornerShape(14.dp))
+                    .then(if (on || pressed) Modifier.background(accent.copy(alpha = 0.14f)) else Modifier),
+                contentAlignment = Alignment.Center,
+            ) { StageIcon(icon, 19.dp, if (on) accent else palette.navText) }
+        }
     }
     val railScroll = rememberScrollState()
     Column(
