@@ -405,7 +405,8 @@ private fun SettingsRepository.PipSize.smaller() = when (this) {
 @Composable
 fun FloatingWindowMenu(
     isFavorite: Boolean,
-    onToggleFavorite: () -> Unit,
+    /** Null when what is playing cannot be a favourite (a recording, a downloaded episode): no item. */
+    onToggleFavorite: (() -> Unit)?,
     onAudioOnly: () -> Unit,
     onSleepTimer: () -> Unit,
     onExpand: () -> Unit,
@@ -413,16 +414,18 @@ fun FloatingWindowMenu(
     onDismiss: () -> Unit,
 ) {
     MobileBottomSheet(onDismissRequest = onDismiss) {
-        StageMenuItem(
-            stringResource(
-                if (isFavorite) R.string.content_remove_favourite else R.string.content_add_favourite,
-            ),
-            icon = if (isFavorite) MobileIcons.Favorite else MobileIcons.FavoriteBorder,
-            onClick = {
-                onToggleFavorite()
-                onDismiss()
-            },
-        )
+        if (onToggleFavorite != null) {
+            StageMenuItem(
+                stringResource(
+                    if (isFavorite) R.string.content_remove_favourite else R.string.content_add_favourite,
+                ),
+                icon = if (isFavorite) MobileIcons.Favorite else MobileIcons.FavoriteBorder,
+                onClick = {
+                    onToggleFavorite()
+                    onDismiss()
+                },
+            )
+        }
         StageMenuItem(
             stringResource(R.string.player_tool_audio_only),
             icon = MobileIcons.MusicNote,

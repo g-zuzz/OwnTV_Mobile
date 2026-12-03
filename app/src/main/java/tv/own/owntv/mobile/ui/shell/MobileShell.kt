@@ -71,7 +71,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import tv.own.owntv.core.model.MediaType
 import tv.own.owntv.core.metadata.MetadataBudget
 import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.mobile.ui.nav.MobileDestination
@@ -95,6 +98,9 @@ import tv.own.owntv.mobile.ui.player.FloatingMiniPlayer
 import tv.own.owntv.mobile.ui.player.FloatingWindowMenu
 import tv.own.owntv.mobile.ui.player.MiniPlayer
 import tv.own.owntv.mobile.ui.player.SleepTimerSheet
+import tv.own.owntv.mobile.ui.screens.ContentActions
+import tv.own.owntv.mobile.ui.screens.library.RECORDING_ITEM_ID
+import tv.own.owntv.mobile.ui.screens.library.VodPlayback
 import tv.own.owntv.mobile.ui.screens.library.VodTuner
 import tv.own.owntv.mobile.ui.screens.live.LiveTuner
 import tv.own.owntv.mobile.ui.screens.morePageTitleRes
@@ -322,7 +328,16 @@ fun MobileShell(
         if (addEpg) navController.navigate(tv.own.owntv.mobile.ui.screens.settings.SettingsLeaf.EPG_SOURCES.route)
     }
 
-    val favorite by tuner.isFavorite.collectAsStateWithLifecycle()
+    // Favourite in the floating window's menu. A channel's is the live tuner's; a film's or a show's is
+    // taken the way the full screen player takes it. The tuner knows nothing of films, so during one the
+    // item always offered to add it, and did nothing.
+    val liveFavorite by tuner.isFavorite.collectAsStateWithLifecycle()
+    val contentActions: ContentActions = koinInject()
+    val vodFavorite = if (channel == null) vodFavoriteTarget(film) else null
+    val vodFavoriteIds by remember(vodFavorite?.first) {
+        vodFavorite?.let { contentActions.favoriteIds(it.first) } ?: flowOf(emptySet())
+    }.collectAsStateWithLifecycle(emptySet())
+    val favoriteScope = rememberCoroutineScope()
     var windowMenu by remember { mutableStateOf(false) }
     var sleepSheet by remember { mutableStateOf(false) }
 
@@ -647,8 +662,14 @@ fun MobileShell(
 
     if (windowMenu) {
         FloatingWindowMenu(
-            isFavorite = favorite,
-            onToggleFavorite = tuner::toggleFavorite,
+            isFavorite = if (channel != null) liveFavorite else vodFavorite != null && vodFavorite.second in vodFavoriteIds,
+            onToggleFavorite = when {
+                channel != null -> tuner::toggleFavorite
+                vodFavorite != null -> fun() {
+                    favoriteScope.launch { contentActions.toggleFavorite(vodFavorite.first, vodFavorite.second) }
+                }
+                else -> null
+            },
             onAudioOnly = { tuner.setAudioOnly(true) },
             onSleepTimer = { sleepSheet = true },
             onExpand = { navController.navigate(PLAYER_ROUTE) },
@@ -778,6 +799,17 @@ private fun ShellLayout(
             bottomP.placeRelative(inset, constraints.maxHeight - shown)
         }
     }
+}
+
+/**
+ * What Favourite acts on while a film plays, as in the full screen player: the film, or the show an
+ * episode is from. Null when there is nothing to favourite — a recording, which is not a catalogue item,
+ * or a downloaded episode, which does not carry its show.
+ */
+internal fun vodFavoriteTarget(film: VodPlayback?): Pair<MediaType, Long>? = when {
+    film == null || film.itemId == RECORDING_ITEM_ID -> null
+    film.mediaType == MediaType.EPISODE -> film.seriesId?.let { MediaType.SERIES to it }
+    else -> film.mediaType to film.itemId
 }
 
 /** What a route calls itself in the header, or null when the page draws its own title. */
