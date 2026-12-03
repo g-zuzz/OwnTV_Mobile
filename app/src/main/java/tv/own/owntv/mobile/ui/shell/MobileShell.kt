@@ -217,9 +217,7 @@ fun MobileShell(
         (if (useRail) MobileDestination.rail else MobileDestination.bottomBar).visible(sections)
     // A detail route ("live/42/false") keeps its tab selected and its tab's title: on a phone the
     // channel you opened is still Live TV, and the bottom bar must not go blank while you watch it.
-    val current = destinations.firstOrNull { it.route == currentRoute }
-        ?: destinations.firstOrNull { currentRoute?.startsWith("${it.route}/") == true }
-        ?: destinations.standingFor(currentRoute)
+    val current = destinations.placeFor(currentRoute)
 
     // The full screen player is the one destination that owns the whole display: no bars, no rail,
     // and no mini player, because the thing the mini player would be showing is already on screen.
@@ -513,7 +511,7 @@ fun MobileShell(
                 current = current,
                 compact = compactRail,
                 profile = loadedProfiles.firstOrNull { it.id == activeId },
-                onClick = { navController.onNavClick(it, current, shellViewModel, sportsPlayback) },
+                onClick = { navController.onNavClick(it, current, destinations, shellViewModel, sportsPlayback) },
                 onSearch = { navController.navigate(SEARCH_ROUTE) { launchSingleTop = true } },
                 onAvatar = { navController.navigate(MobileDestination.MORE.route) { launchSingleTop = true } },
                 modifier = Modifier.align(Alignment.CenterStart),
@@ -598,7 +596,7 @@ fun MobileShell(
                             destinations = destinations,
                             current = current,
                             labels = navLabels,
-                            onClick = { navController.onNavClick(it, current, shellViewModel, sportsPlayback) },
+                            onClick = { navController.onNavClick(it, current, destinations, shellViewModel, sportsPlayback) },
                             onLongClick = { shellViewModel.requestScrollToTop(it.route) },
                         )
                     }
@@ -844,10 +842,17 @@ internal fun SourceEntity.displayName(): String = name.ifBlank {
     )
 }
 
+/** The place a route lights: its own, the one a detail page sits under ("live/42/false"), or the one it stands for. */
+private fun List<MobileDestination>.placeFor(route: String?): MobileDestination? =
+    firstOrNull { it.route == route }
+        ?: firstOrNull { route?.startsWith("${it.route}/") == true }
+        ?: standingFor(route)
+
 /** Tapping the tab you are already on sends its list back to the top, as does a long press. */
 private fun NavHostController.onNavClick(
     destination: MobileDestination,
     current: MobileDestination?,
+    destinations: List<MobileDestination>,
     shell: ShellViewModel,
     sportsPlayback: SportsPlayback,
 ) {
@@ -858,13 +863,23 @@ private fun NavHostController.onNavClick(
         destination == current && currentDestination?.route != destination.route ->
             if (!popBackStack(destination.route, inclusive = false)) navigateToTab(destination)
         destination == current -> shell.requestScrollToTop(destination.route)
-        // A More or Settings page pushed on top of this tab: back down to the tab itself. Restoring the
-        // tab's saved stack instead restored the very page on screen, so the tap did nothing.
-        current == null && popBackStack(destination.route, inclusive = false) -> Unit
+        // A page pushed on top of this tab (More or Settings, More from the avatar, Downloads from More or the
+        // sync pill): back down to the tab itself. Restoring the tab's saved stack instead restored the very
+        // page on screen, so the tap did nothing. On the rail More and Downloads are places too, so a place
+        // can be lit here as well. Home only when no place is lit: popping down to Home from a place would
+        // drop that place's saved state, which navigateToTab keeps (and then steps back down to Home).
+        (current == null || destination != MobileDestination.HOME) &&
+            popBackStack(destination.route, inclusive = false) -> Unit
         else -> {
             // Sports opened from another place starts on Scores; Back from its match pages keeps the tab.
             if (destination == MobileDestination.SPORTS) sportsPlayback.tab.value = SportsTab.SCORES
             navigateToTab(destination)
+            // The tab's saved stack can end in a page that lights another place (on the rail, a More or
+            // Downloads pushed over it from the avatar or from More), so the tap seemed to land somewhere else,
+            // or nowhere when that page was the one on screen. Back down to the tapped place. A page of the
+            // place's own ("home/…", a film under Home) lights the place itself and stays.
+            val lit = destinations.placeFor(currentDestination?.route)
+            if (lit != null && lit != destination) popBackStack(destination.route, inclusive = false)
         }
     }
 }
