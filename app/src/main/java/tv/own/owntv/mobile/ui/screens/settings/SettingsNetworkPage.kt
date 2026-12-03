@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -38,19 +37,14 @@ import tv.own.owntv.mobile.ui.stage.StageTextRow
 fun SettingsProxyPage(modifier: Modifier = Modifier, vm: SettingsViewModel = koinViewModel()) {
     val proxy = vm.settings.proxyConfig.pref(ProxyConfig())
     val test = vm.proxyTest.pref(NetworkTestState.Idle)
-    var on by remember { mutableStateOf(proxy.enabled) }
-    var host by remember { mutableStateOf(proxy.host) }
-    var port by remember { mutableStateOf(proxy.port.toString()) }
-    var user by remember { mutableStateOf(proxy.username) }
-    var password by remember { mutableStateOf(proxy.password) }
-    // Seeded once from what is stored; after that the fields are the user's until Save writes them.
-    var seeded by remember { mutableStateOf(false) }
-    LaunchedEffect(proxy) {
-        if (!seeded) {
-            on = proxy.enabled; host = proxy.host; port = proxy.port.toString(); user = proxy.username; password = proxy.password
-            seeded = true
-        }
-    }
+    // The fields follow what is stored — it arrives a moment after the page opens, and again after Save — and are
+    // the user's in between. Seeded once, they took the empty default before the stored proxy came in, and Save
+    // then wrote the blanks over it.
+    var on by remember(proxy) { mutableStateOf(proxy.enabled) }
+    var host by remember(proxy) { mutableStateOf(proxy.host) }
+    var port by remember(proxy) { mutableStateOf(proxy.port.toString()) }
+    var user by remember(proxy) { mutableStateOf(proxy.username) }
+    var password by remember(proxy) { mutableStateOf(proxy.password) }
     val portNumber = port.toIntOrNull() ?: 0
     SettingsStagePage(modifier) {
         item(key = "note") { PageNote(stringResource(R.string.settings_proxy_description)) }
@@ -84,12 +78,9 @@ fun SettingsProxyPage(modifier: Modifier = Modifier, vm: SettingsViewModel = koi
 fun SettingsDnsPage(modifier: Modifier = Modifier, vm: SettingsViewModel = koinViewModel()) {
     val dns = vm.settings.dnsConfig.pref(DnsConfig())
     val test = vm.dnsTest.pref(NetworkTestState.Idle)
-    var on by remember { mutableStateOf(dns.enabled) }
-    var server by remember { mutableStateOf(dns.serverText()) }
-    var seeded by remember { mutableStateOf(false) }
-    LaunchedEffect(dns) {
-        if (!seeded) { on = dns.enabled; server = dns.serverText(); seeded = true }
-    }
+    // As for the proxy: follow what is stored, so the default seen before it loads never becomes the form.
+    var on by remember(dns) { mutableStateOf(dns.enabled) }
+    var server by remember(dns) { mutableStateOf(dns.serverText()) }
     SettingsStagePage(modifier) {
         item(key = "note") { PageNote(stringResource(R.string.settings_dns_toggle_description)) }
         item(key = "on") {
