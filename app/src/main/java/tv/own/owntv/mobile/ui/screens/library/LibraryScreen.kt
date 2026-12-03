@@ -45,6 +45,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
@@ -213,10 +214,10 @@ fun LibraryScreen(
         }
     }
 
-    val listPane = @Composable {
-    // The column count comes from the width this pane actually got, not the window's: beside a
-    // detail pane, or next to the rail, the grid has less room than the screen is wide.
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // The pane is shaped by its width alone, so that is all its body takes: a change of height only —
+    // the shell's header sliding away as a scroll starts, a new height every frame — re-measures the
+    // pane without composing it again.
+    val listBody = @Composable { maxWidth: Dp ->
     // Roughly one poster per 110 dp of width, which is three on a phone and eight on a tablet in
     // landscape. The user's own number wins whenever they have set one.
     // Beside the card the posters are six across 520 dp.
@@ -338,6 +339,10 @@ fun LibraryScreen(
         )
     }
     }
+    val listPane = @Composable {
+    // The column count comes from the width this pane actually got, not the window's: beside a
+    // detail pane, or next to the rail, the grid has less room than the screen is wide.
+    BoxWithConstraints(Modifier.fillMaxSize()) { listBody(maxWidth) }
     }
 
     if (twoPane) {

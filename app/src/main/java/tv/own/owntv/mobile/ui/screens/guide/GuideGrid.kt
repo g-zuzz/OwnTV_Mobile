@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -111,8 +112,10 @@ internal fun GuideGrid(
     val palette = LocalStagePalette.current
     val accent = stageAccent
     val times = rememberGuideTimeFormat()
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val gridHeight = maxHeight
+    // The grid is shaped by its width alone, so that is all its body takes: a change of height only —
+    // the shell's header sliding away as a scroll starts, a new height every frame — re-measures the
+    // grid without composing it again, which re-formatted every time on the ruler each frame.
+    val grid = @Composable { maxWidth: Dp ->
         val area = maxWidth - CHANNEL_COLUMN - GRID_END
         val minuteWidth = area / SPAN_MINUTES * (densityPct / 100f)
         val totalWidth = minuteWidth * ((window.end - window.start) / MINUTE_MS).toFloat()
@@ -209,7 +212,9 @@ internal fun GuideGrid(
                         Modifier
                             .padding(start = CHANNEL_COLUMN, end = GRID_END)
                             .fillMaxWidth()
-                            .height(minOf(gridHeight, rowsHeight))
+                            // The rows' height, or the room there is when they run past it.
+                            .heightIn(max = rowsHeight)
+                            .fillMaxHeight()
                             .clipToBounds(),
                     ) {
                         val nowPx = (nowMs - window.start).toFloat() / MINUTE_MS * minutePx
@@ -226,6 +231,7 @@ internal fun GuideGrid(
             }
         }
     }
+    BoxWithConstraints(modifier.fillMaxSize()) { grid(maxWidth) }
 }
 
 @Composable
