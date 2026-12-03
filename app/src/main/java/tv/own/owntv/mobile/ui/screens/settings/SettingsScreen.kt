@@ -1,6 +1,5 @@
 package tv.own.owntv.mobile.ui.screens.settings
 
-import androidx.compose.runtime.setValue
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,21 +56,46 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     vm: SettingsViewModel = koinViewModel(),
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
+    // Read only inside [SettingsRootList], so a keystroke recomposes the list and the search, not this
+    // scope: here every group's row builders run, and they have nothing to do with what is typed.
+    val query = rememberSaveable { mutableStateOf("") }
     val all = allGroupSections(vm)
     val pins = rememberQuickPins(vm)
     val hint = stringResource(R.string.settings_root_hint_mobile)
     ProvidePageCrumb { owner -> PageCrumb(accent = "", rest = null, chevron = false, owner = owner, styled = AnnotatedString(hint), onClick = {}) }
 
-    val results = settingsSearch(query, all)
+    val searchable = searchableRows(all)
     val quickCount = quickRows(all, pins).size
+    val counts = SettingsGroup.entries.associateWith { group ->
+        when (group) {
+            SettingsGroup.QUICK -> quickCount
+            // Profiles, not the Add row.
+            SettingsGroup.PROFILE -> all.getValue(group).sumOf { s -> s.items.count { it.key != "profile_add" } }
+            else -> all.getValue(group).sumOf { it.items.size }
+        }
+    }
+    SettingsRootList(query, searchable, counts, onOpenRoute, modifier)
+    QuickPinSheet(pins)
+}
+
+/** The search field, then either the matches for what is typed or the group cards with their [counts]. */
+@Composable
+private fun SettingsRootList(
+    queryState: MutableState<String>,
+    searchable: List<SearchHit>,
+    counts: Map<SettingsGroup, Int>,
+    onOpenRoute: (String) -> Unit,
+    modifier: Modifier,
+) {
+    val query = queryState.value
+    val results = settingsSearch(query, searchable)
     SettingsStagePage(modifier) {
         item(key = "search") {
             StageSearchField(
                 value = query,
-                onValueChange = { query = it },
+                onValueChange = { queryState.value = it },
                 placeholder = stringResource(R.string.more_settings_search),
-                onClear = { query = "" },
+                onClear = { queryState.value = "" },
                 clearLabel = stringResource(R.string.common_clear),
                 trailingText = if (query.isNotBlank()) pluralStringResource(R.plurals.settings_match_count, results.size, results.size) else null,
                 modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 14.dp),
@@ -93,14 +118,6 @@ fun SettingsScreen(
             }
             return@SettingsStagePage
         }
-        val counts = SettingsGroup.entries.associateWith { group ->
-            when (group) {
-                SettingsGroup.QUICK -> quickCount
-                // Profiles, not the Add row.
-                SettingsGroup.PROFILE -> all.getValue(group).sumOf { s -> s.items.count { it.key != "profile_add" } }
-                else -> all.getValue(group).sumOf { it.items.size }
-            }
-        }
         SettingsGroup.entries.chunked(2).forEachIndexed { r, pair ->
             item(key = "cards-$r") {
                 Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -111,7 +128,6 @@ fun SettingsScreen(
             }
         }
     }
-    QuickPinSheet(pins)
 }
 
 /** `.gcard`: 18 dp corners on ink 4.5%; the icon, the count at the top right, the name (13.5 / 800), what it holds. */
@@ -159,19 +175,17 @@ private fun highlighted(title: String, query: String): AnnotatedString {
 private class SearchHit(val title: String, val path: String, val value: String?, val icon: androidx.compose.ui.graphics.vector.ImageVector, val route: String)
 
 /**
- * Settings search: every word must be in the setting's own name — not a bag of keywords, which listed whole
- * groups for "subt". The rows of every group page, then the rows inside the full pages.
+ * Everything search can find: the rows of every group page, then the rows inside the full pages, each with its
+ * path, value and route. Built with the rows, not per keystroke.
  */
 @Composable
-private fun settingsSearch(query: String, all: Map<SettingsGroup, List<SettingSection>>): List<SearchHit> {
-    val words = query.lowercase().split(' ').filter { it.isNotBlank() }
+private fun searchableRows(all: Map<SettingsGroup, List<SettingSection>>): List<SearchHit> {
     val sep = stringResource(R.string.content_epg_bits_separator)
     val on = stringResource(R.string.common_on)
     val off = stringResource(R.string.common_off)
     val leafRows = LEAF_ROWS.map { (leaf, titleRes) ->
         SearchHit(stringResource(titleRes), stringResource(leaf.group.titleRes) + sep + stringResource(leaf.titleRes), null, leaf.group.icon, leaf.route)
     }
-    if (words.isEmpty()) return emptyList()
     val groupRows = all.filterKeys { it != SettingsGroup.QUICK }.flatMap { (group, sections) ->
         val path = stringResource(group.titleRes)
         sections.flatMap { it.items }.map { item ->
@@ -186,7 +200,17 @@ private fun settingsSearch(query: String, all: Map<SettingsGroup, List<SettingSe
             SearchHit(item.title, path, value, item.icon, group.route)
         }
     }
-    return (groupRows + leafRows).filter { hit -> words.all { hit.title.lowercase().contains(it) } }
+    return groupRows + leafRows
+}
+
+/**
+ * Settings search: every word must be in the setting's own name — not a bag of keywords, which listed whole
+ * groups for "subt".
+ */
+private fun settingsSearch(query: String, searchable: List<SearchHit>): List<SearchHit> {
+    val words = query.lowercase().split(' ').filter { it.isNotBlank() }
+    if (words.isEmpty()) return emptyList()
+    return searchable.filter { hit -> words.all { hit.title.lowercase().contains(it) } }
 }
 
 /** Rows inside the full pages that are worth finding by their own name. */
