@@ -356,13 +356,16 @@ fun StageRail(
             contentAlignment = Alignment.Center,
         ) { StageIcon(icon, 19.dp, if (on) accent else palette.navText) }
     }
+    val railScroll = rememberScrollState()
     Column(
         modifier
             .padding(start = 12.dp, top = if (compact) 24.dp else 0.dp)
             .width(58.dp)
             .stageGlass(RoundedCornerShape(29.dp))
-            // A big display size can make even the compact rail taller than a sideways phone: it scrolls then.
-            .verticalScroll(rememberScrollState())
+            // A big display size can make even the compact rail taller than a sideways phone: it scrolls then,
+            // and only then. A scroll with nowhere to go still takes any press that slides past touch slop, so a
+            // tap that drifted a few millimetres cancelled the item's click (and slid the page header up).
+            .verticalScroll(railScroll, enabled = railScroll.maxValue > 0)
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
