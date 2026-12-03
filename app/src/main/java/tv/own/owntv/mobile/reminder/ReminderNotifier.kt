@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import tv.own.owntv.core.database.entity.ReminderEntity
@@ -30,20 +31,23 @@ import java.util.Date
  *
  * Core wakes the app when a reminder is due ([ReminderManager.due]); the television draws its prompt
  * over whatever is on screen, because a television is always looking. A phone is mostly in a pocket, so
- * while no screen of the app is open — or when the setting is Notify only — the reminder becomes a
- * notification. A tap opens the app, where the shell asks (or switches) as the setting says. One on a
- * channel filed under a locked category is not posted: the shade would show what the lock keeps out of
- * sight. It stays due, and comes up in the app once the PIN opens the category.
+ * while no screen of the app is open — or when the setting is Notify only, or Ask while the app is only
+ * its Picture-in-Picture window — the reminder becomes a notification. A tap opens the app, where the
+ * shell asks (or switches) as the setting says. One on a channel filed under a locked category is not
+ * posted: the shade would show what the lock keeps out of sight. It stays due, and comes up in the app
+ * once the PIN opens the category.
  */
 object ReminderNotifier {
 
     private const val CHANNEL_ID = "owntv_reminders"
-    private var started = 0
+
+    // Written on the main thread by the lifecycle callbacks, read from the collectors' threads.
+    @Volatile private var started = 0
 
     /** Whether a screen of the app is open; the shell's prompt covers that case. */
     val inForeground: Boolean get() = started > 0
 
-    private val notified = HashSet<Long>()
+    private val notified: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     fun start(
         app: Application,
@@ -52,20 +56,28 @@ object ReminderNotifier {
         settings: SettingsRepository,
         customize: CustomizationStore,
         channels: ChannelDao,
+        /**
+         * The app is only its Picture-in-Picture window, over another app, as the activity itself reports
+         * it. It is still started, so the shell draws its prompt — inside that little window, where it
+         * cannot be tapped.
+         */
+        inPip: StateFlow<Boolean>,
     ) {
         suspend fun sealed(r: ReminderEntity) = customize.sealsCategory(r.profileId, channels.getById(r.channelId)?.categoryId)
+        // What is still due goes to the notification shade.
+        suspend fun postWaiting() {
+            reminders.due.value.filter { it.id !in notified }.forEach { r ->
+                if (sealed(r)) return@forEach
+                post(app, r)
+                notified += r.id
+            }
+        }
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) { started++ }
             override fun onActivityStopped(activity: Activity) {
                 started = (started - 1).coerceAtLeast(0)
-                // Left with a prompt unanswered: what is still due goes to the notification shade.
-                if (started == 0) scope.launch {
-                    reminders.due.value.filter { it.id !in notified }.forEach { r ->
-                        if (sealed(r)) return@forEach
-                        post(app, r)
-                        notified += r.id
-                    }
-                }
+                // Left with a prompt unanswered.
+                if (started == 0) scope.launch { postWaiting() }
             }
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
             override fun onActivityResumed(activity: Activity) = Unit
@@ -73,6 +85,15 @@ object ReminderNotifier {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
+        // Into the floating window: the app has been left as surely as when it stops, and a prompt asked
+        // there cannot be answered. Switch still switches (in the window) and Notify has already posted,
+        // so this is Ask's business only. Not read from the activity's own isInPictureInPictureMode on
+        // pause: before Android 12 that is still false there when the window is entered on Home.
+        scope.launch {
+            inPip.collect { pip ->
+                if (pip && settings.reminderMode.first() == SettingsRepository.ReminderMode.ASK) postWaiting()
+            }
+        }
         scope.launch {
             reminders.due.collect { due ->
                 val mode = settings.reminderMode.first()
@@ -82,7 +103,7 @@ object ReminderNotifier {
                         post(app, r)
                         notified += r.id
                         reminders.dismiss(r.id)
-                    } else if (!inForeground) {
+                    } else if (!inForeground || (inPip.value && mode == SettingsRepository.ReminderMode.ASK)) {
                         post(app, r)
                         notified += r.id
                     }

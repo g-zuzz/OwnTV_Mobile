@@ -201,6 +201,7 @@ class OwnTVMobileApp : Application(), androidx.work.Configuration.Provider {
             settings = org.koin.core.context.GlobalContext.get().get(),
             customize = org.koin.core.context.GlobalContext.get().get(),
             channels = org.koin.core.context.GlobalContext.get().get(),
+            inPip = org.koin.core.context.GlobalContext.get().get<tv.own.owntv.mobile.playback.PipController>().inPip,
         )
         // A new user starts on Stage with glass on; an existing install keeps its look.
         appScope.launch {
