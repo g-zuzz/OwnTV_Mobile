@@ -219,14 +219,17 @@ fun GuideScreen(
         }
     }
     val openFullscreen = { toFullscreen = true; onOpenPlayer() }
+    // Live TV's preview: muted unless Preview sound is on, and not watched (no History, no media
+    // session) until it is opened full screen.
     fun preview(channel: ChannelEntity) {
         if (!showPreview || playing?.id == channel.id) return
         tunedHere = true
-        tuner.tune(channel.id)
+        tuner.preview(channel.id)
     }
     fun watch(channel: ChannelEntity) {
         tunedHere = true
-        if (playing?.id != channel.id) tuner.tune(channel.id)
+        // The channel previewing here is promoted (it becomes watched from here); any other is tuned.
+        if (playing?.id == channel.id) tuner.promote() else tuner.tune(channel.id)
         openFullscreen()
     }
 
@@ -287,7 +290,7 @@ fun GuideScreen(
                     tuner = tuner,
                     playing = showPreview && playing?.id == ch.id,
                     vm = vm,
-                    onVideo = { if (showPreview && playing?.id == ch.id) openFullscreen() else if (showPreview) preview(ch) else watch(ch) },
+                    onVideo = { if (showPreview && playing?.id != ch.id) preview(ch) else watch(ch) },
                     modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp),
                 )
             }

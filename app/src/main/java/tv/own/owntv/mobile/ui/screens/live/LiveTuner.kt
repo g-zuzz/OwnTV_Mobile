@@ -1013,6 +1013,10 @@ class LiveTuner(
                 return@launch
             }
             val source = withContext(Dispatchers.IO) { sourceDao.getById(channel.sourceId) }
+            // A replay is watched, not glanced at: a preview of this channel (the Guide's) ends here,
+            // or the screen would keep looking for its picture on the preview's engine.
+            _previewing.value = false
+            previewChannel = null
             // isArchive: providers cut archive segments mid-GOP, and the engine needs to tolerate it.
             _replaying.value = true
             lastCatchup = programme
