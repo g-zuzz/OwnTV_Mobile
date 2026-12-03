@@ -271,13 +271,15 @@ fun MobileShell(
     }
 
     // The playback notification was tapped, from a shade that may well outlive the activity that was
-    // showing the player. Put it back.
+    // showing the player. Put it back — single top, because it may still be there (full screen, or in
+    // the Picture-in-Picture window). A second player pushed over it was undone by the first one
+    // leaving: the bars back over the video, no PiP, and Back to an empty player.
     val pip: PipController = koinInject()
     val openPlayerRequested by pip.openPlayerRequested.collectAsStateWithLifecycle()
     LaunchedEffect(openPlayerRequested) {
         if (openPlayerRequested) {
             pip.openPlayerRequested.value = false
-            if (channel != null || film != null) navController.navigate(PLAYER_ROUTE)
+            if (channel != null || film != null) navController.navigate(PLAYER_ROUTE) { launchSingleTop = true }
         }
     }
 
