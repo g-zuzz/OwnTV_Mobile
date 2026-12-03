@@ -79,6 +79,7 @@ import tv.own.owntv.mobile.ui.screens.ObeyScrollToTop
 import tv.own.owntv.mobile.ui.shell.HomeHeading
 import tv.own.owntv.mobile.ui.shell.HomeResume
 import tv.own.owntv.mobile.ui.shell.LocalHomeChrome
+import tv.own.owntv.mobile.ui.shell.LocalShellChrome
 import tv.own.owntv.mobile.ui.stage.LocalStagePalette
 import tv.own.owntv.mobile.ui.stage.StageIcon
 import tv.own.owntv.mobile.ui.stage.StagePoster
@@ -121,6 +122,7 @@ fun HomeScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val homeChrome = LocalHomeChrome.current
+    val shellChrome = LocalShellChrome.current
 
     var menuFor by remember { mutableStateOf<ContentTarget?>(null) }
     var trendingMenu by remember { mutableStateOf<TrendingHomeItem?>(null) }
@@ -172,10 +174,15 @@ fun HomeScreen(
     var contentTop by remember { mutableStateOf<Dp?>(null) }
 
     // Nothing of the hero's stays in the shell unless this pass puts it back (an emptied Home has none).
+    // Cleared only on a pass that does not: clearing and then setting the same values again on every
+    // pass invalidated the shell's header and backdrop each time Home recomposed.
+    var lendsHero = false
     SideEffect {
-        homeChrome?.backdropUrl = null
-        homeChrome?.heading = null
-        homeChrome?.resume = null
+        if (!lendsHero) {
+            homeChrome?.backdropUrl = null
+            homeChrome?.heading = null
+            homeChrome?.resume = null
+        }
     }
 
     // Null is the feed still being read, not an empty one: a spinner, not a false empty state.
@@ -233,6 +240,7 @@ fun HomeScreen(
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > headingAfterPx }
     }
     val heading = shownTrending?.takeIf { heroScrolled }?.let { HomeHeading(trendingRank(it), it.snapshot.localizedTitle) }
+    lendsHero = true
     SideEffect {
         homeChrome?.backdropUrl = shownTrending?.let(::trendingBackdrop)
         homeChrome?.backdropHeight = if (posterHero) 300.dp else 470.dp
@@ -271,8 +279,12 @@ fun HomeScreen(
             .fillMaxSize()
             .onGloballyPositioned { coords ->
                 // Only at rest at the top: the first frame can come before the header has its height,
-                // and a scrolled page has the header sliding away.
-                if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+                // and a scrolled page has the header sliding away. The header slides first, with the
+                // list still at its top, so the shell's header has to be fully shown too: measured
+                // while it slid, the gap changed on every frame and recomposed Home each time.
+                if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 &&
+                    (shellChrome?.headerOffset ?: 0f) == 0f
+                ) {
                     contentTop = with(density) { coords.positionInWindow().y.toDp() }
                 }
             },

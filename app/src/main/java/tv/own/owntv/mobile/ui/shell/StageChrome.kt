@@ -134,6 +134,9 @@ data class HomeResume(val name: String, val onClick: () -> Unit)
 
 val LocalHomeChrome = staticCompositionLocalOf<HomeChrome?> { null }
 
+/** The shell's sliding chrome, for a page that has to tell its own scroll from the header's slide. */
+val LocalShellChrome = staticCompositionLocalOf<ShellChromeState?> { null }
+
 /**
  * A title page (a film, a show) lends the shell its backdrop the same way Home does. Its own
  * holder, not Home's: on the way back the two pages are briefly both alive, and one clearing the other's

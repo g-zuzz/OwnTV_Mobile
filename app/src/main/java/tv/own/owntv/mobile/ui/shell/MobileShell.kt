@@ -594,6 +594,7 @@ fun MobileShell(
                         LocalStreamOnScreen provides streamOnScreen,
                         LocalMiniRequested provides miniRequested,
                         LocalHomeChrome provides homeChrome,
+                        LocalShellChrome provides chrome,
                         LocalTitleChrome provides titleChrome,
                         LocalPageCrumb provides pageCrumb,
                         LocalShownEntry provides reportShown,
