@@ -142,6 +142,8 @@ fun TrendingHero(
     val context = LocalContext.current
     var touching by remember { mutableStateOf(false) }
     val index by rememberUpdatedState(activeIndex)
+    // The hold below outlives the title it was first composed with: it opens the menu of the one shown now.
+    val currentOnMenu by rememberUpdatedState(onMenu)
 
     // The next title, every 10 s; a touch or an open sheet ([paused]) holds it, and letting go starts
     // the 10 s again — the title never changes under a menu that is about it.
@@ -188,7 +190,7 @@ fun TrendingHero(
                     change.consume()
                 }
             }
-            .pointerInput(Unit) { detectTapGestures(onLongPress = { onMenu() }) }
+            .pointerInput(Unit) { detectTapGestures(onLongPress = { currentOnMenu() }) }
             .padding(start = 18.dp, end = 18.dp, top = topGap),
     ) {
         StageEyebrow(trendingRank(item))
