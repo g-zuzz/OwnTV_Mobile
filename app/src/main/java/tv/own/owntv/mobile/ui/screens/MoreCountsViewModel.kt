@@ -141,9 +141,10 @@ class MoreCountsViewModel(
         .flatMapLatest { (c, v) -> flow { emit(loadFavourites(c, Sealed(v))) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FavouriteLists())
 
-    val historyLists: StateFlow<HistoryLists> = combine(ctx, history, visible) { c, _, v -> c to v }
+    /** Null until the first read is in, so the page does not say there is no history while it is still loading. */
+    val historyLists: StateFlow<HistoryLists?> = combine(ctx, history, visible) { c, _, v -> c to v }
         .flatMapLatest { (c, v) -> flow { emit(loadHistory(c, Sealed(v))) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryLists())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private class Sealed(private val visible: Map<MediaType, SectionCustomizations>) {
         fun holds(type: MediaType, categoryId: Long?) = visible[type]?.sealsItemIn(categoryId) == true
@@ -188,10 +189,14 @@ class MoreCountsViewModel(
             )
         }
         val seriesAt = watched(MediaType.SERIES)
-        val series = seriesDao.recentlyWatchedSnapshot(pid, ids(c, MediaType.SERIES), LIST_LIMIT)
-            .filterNot { sealed.holds(MediaType.SERIES, it.categoryId) }.map { s ->
+        val watchedSeries = seriesDao.recentlyWatchedSnapshot(pid, ids(c, MediaType.SERIES), LIST_LIMIT)
+            .filterNot { sealed.holds(MediaType.SERIES, it.categoryId) }
+        // Every episode position in one read, not one more query per show.
+        val episodeProgress = if (watchedSeries.isEmpty()) emptyMap()
+        else progressDao.getForProfileType(pid, MediaType.EPISODE).associateBy { it.itemId }
+        val series = watchedSeries.map { s ->
             val episode = progressDao.lastWatchedEpisodeId(pid, s.id)?.let { seriesDao.getEpisodeById(it) }
-            val p = episode?.let { progressDao.get(pid, MediaType.EPISODE, it.id) }
+            val p = episode?.let { episodeProgress[it.id] }
             HistoryEntry(
                 MediaType.SERIES, s.id, s.name, s.backdropUrl ?: s.posterUrl, null, s.year ?: s.parsedYear, episode,
                 seriesAt[s.id] ?: 0L, p?.positionMs ?: 0L, p?.durationMs ?: 0L,

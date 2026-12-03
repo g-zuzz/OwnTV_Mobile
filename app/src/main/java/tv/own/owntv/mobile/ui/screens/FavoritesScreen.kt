@@ -181,7 +181,8 @@ fun WatchHistoryScreen(
     settingsVm: SettingsViewModel = koinViewModel(),
 ) {
     val counts by vm.history.collectAsStateWithLifecycle()
-    val lists by vm.historyLists.collectAsStateWithLifecycle()
+    val loaded by vm.historyLists.collectAsStateWithLifecycle()
+    val lists = loaded ?: HistoryLists()
     val latest = listOfNotNull(
         lists.live.firstOrNull()?.let { HistTab.LIVE to it.watchedAt },
         lists.movies.firstOrNull()?.let { HistTab.MOVIES to it.watchedAt },
@@ -217,7 +218,8 @@ fun WatchHistoryScreen(
             }
         }
         if (rows.isEmpty()) {
-            item { EmptyNote(stringResource(R.string.more_history_empty), null) }
+            // Nothing yet while the first read is in flight, rather than saying there is no history.
+            if (loaded != null) item { EmptyNote(stringResource(R.string.more_history_empty), null) }
             return@LazyColumn
         }
         items(rows, key = { it.type.name + it.id }) { e ->
